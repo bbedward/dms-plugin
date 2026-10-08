@@ -44,6 +44,9 @@ Item {
     property bool settingsTab: true
     // Space to the right of the tabs that the host needs for its own buttons
     property real tabsRechts: 0
+    // The same for the action buttons inside a view (Mining: "i" and the web
+    // UI), for when the tab row is hidden and the host's button moves up.
+    property real actionsRechts: 0
     // Touch input (phone, tablet): larger tap targets. Set by the host, which
     // knows where it runs.
     property bool finger: false
@@ -432,6 +435,7 @@ Item {
         anchors.fill: parent
         anchors.topMargin: root.tabSpace
         showActions: root.minerActions
+        actionsRight: root.actionsRechts
         feed: root.feed
         lang: root.lang
         live: root.live
@@ -448,6 +452,14 @@ Item {
         }
         onNetSpanRequested: function (sp) {
             root.optRequested("netSpan", sp);
+        }
+        poolTypesView: root.o("poolTypesView", "balken")
+        poolTypesBy: root.o("poolTypesBy", "hash")
+        onPoolTypesRequested: function (ansicht, mass) {
+            if (ansicht !== root.o("poolTypesView", "balken"))
+                root.optRequested("poolTypesView", ansicht);
+            if (mass !== root.o("poolTypesBy", "hash"))
+                root.optRequested("poolTypesBy", mass);
         }
         metricKeys: root.o("minerFields", [])
         showChart: root.o("minerChart", true)

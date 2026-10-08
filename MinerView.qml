@@ -51,6 +51,10 @@ Item {
     property string netSpan: "1y"
     signal paneRequested(string p)
     signal netSpanRequested(string s)
+    // Device types on the pool page: bars or ring, by hashrate or by miners.
+    property string poolTypesView: "balken"
+    property string poolTypesBy: "hash"
+    signal poolTypesRequested(string ansicht, string mass)
 
     // Which pages exist at all, from the settings; empty means both. Without
     // "device" the tab only shows the network, even with a miner configured;
@@ -410,26 +414,52 @@ Item {
     // span every running device covers. Outside it the sum would lack a device and
     // the curve would drop for no real reason. No temperature: a single line for
     // several devices would mean nothing.
+    //
+    // A device that misses a few polls stays in the sum with its last value.
+    // Mostly it is the Wi-Fi, not the miner, and the device keeps hashing.
+    // Dropping it at once redrew the whole curve without it, and with two
+    // devices the chart vanished and the list below jumped up, once a minute
+    // for a device that kept dropping out. Only after `sumGraceSec` without a
+    // reply does it leave the sum. Then the curve is that of the devices
+    // still running, down to a single one.
+    readonly property int sumGraceSec: 120
     readonly property var sumHist: {
         if (!root.several || !root.feed)
             return ({});
-        var reihen = [];
-        var von = -Infinity, bis = Infinity;
+        var kandidaten = [];
+        var neueste = -Infinity;
         // Only devices reached directly: the pool's estimate has its own chart
         // on the pool page, and a sum of both would mix a measurement with a
-        // guess.
+        // guess. A device the pool stands in for still has its own history
+        // up to the dropout, and it is held like any other gap.
         for (var i = 0; i < root.geraete.length; i++) {
             var m = root.geraete[i];
-            if (!m.online || m.quelle === "pool")
-                continue;
             var h = root.feed.minerHistory[m.id];
             if (!h || !h.t || h.t.length < 2)
-                return ({});
-            reihen.push(h);
-            von = Math.max(von, h.t[0]);
-            bis = Math.min(bis, h.t[h.t.length - 1]);
+                continue;
+            var direkt = m.online && m.quelle !== "pool";
+            kandidaten.push({ "h": h, "direkt": direkt });
+            neueste = Math.max(neueste, h.t[h.t.length - 1]);
         }
-        if (reihen.length < 2 || !(bis - von >= 60))
+        var reihen = [];
+        var von = -Infinity, bis = Infinity, bisGehalten = -Infinity;
+        for (i = 0; i < kandidaten.length; i++) {
+            var kd = kandidaten[i];
+            var letzte = kd.h.t[kd.h.t.length - 1];
+            if (!kd.direkt && neueste - letzte > root.sumGraceSec)
+                continue;
+            reihen.push(kd.h);
+            von = Math.max(von, kd.h.t[0]);
+            // The end of the curve: the newest point every running device has.
+            // A held device has no new points, its last value carries on.
+            if (kd.direkt)
+                bis = Math.min(bis, letzte);
+            else
+                bisGehalten = Math.max(bisGehalten, letzte);
+        }
+        if (bis === Infinity)
+            bis = bisGehalten;
+        if (reihen.length < 1 || !(bis - von >= 60))
             return ({});
         var n = 120, zeit = [], summe = [];
         var pos = reihen.map(function () {
@@ -466,6 +496,10 @@ Item {
     // provides the buttons itself and turns ours off. They then sit in the top
     // row where nothing can cover them.
     property bool showActions: true
+    // Room the host keeps free at the top right, for a button of its own
+    // there. The app's full screen button sits exactly where "i" is once the
+    // tabs are gone, and a tap meant for it opened the legend instead.
+    property real actionsRight: 0
     // For the host: expand or collapse the legend.
     function toggleInfo() {
         info.open = !info.open;
@@ -572,6 +606,7 @@ Item {
 
         anchors.fill: parent
         buttonMargin: 0
+        buttonRightInset: root.actionsRight
         showButton: root.showActions
         fontSize: root.scaleUnit * 0.72
         textColor: root.textColor
@@ -642,7 +677,7 @@ Item {
 
         anchors.top: parent.top
         anchors.right: parent.right
-        anchors.rightMargin: info.buttonWidth + root.scaleUnit * 0.4
+        anchors.rightMargin: root.actionsRight + info.buttonWidth + root.scaleUnit * 0.4
         visible: root.showActions && root.webUrl !== "" && root.paneNow === "device"
         width: info.buttonWidth
         height: width
@@ -769,6 +804,11 @@ Item {
                                   : (root.showActions ? info.buttonWidth + root.scaleUnit * 0.3 : 0)
         url: root.poolUrl
         klient: poolKlient
+        typAnsicht: root.poolTypesView
+        typMass: root.poolTypesBy
+        onTypRequested: function (ansicht, mass) {
+            root.poolTypesRequested(ansicht, mass);
+        }
         miners: root.miners
         netDiff: root.netDiff
         lang: root.lang
